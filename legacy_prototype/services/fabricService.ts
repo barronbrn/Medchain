@@ -161,31 +161,40 @@ export const getAllFabricRecords = async (): Promise<FabricRecord[]> => {
 /**
  * Get transaction history for a record
  * @param recordId Record ID
- * @returns Transaction history from Fabric ledger
+ * @returns Full transaction data from API including fabric details, ethereum anchor, etc.
  */
-export const getTransactionHistory = async (recordId: string): Promise<any[]> => {
+export const getTransactionHistory = async (recordId: string): Promise<any> => {
     try {
         console.log(`Fetching transaction history for ${recordId}...`);
+
+        // Get hospital context
+        const userSession = localStorage.getItem('medchain_user');
+        let hospitalId = 'RS-A';
+        if (userSession) {
+            const user = JSON.parse(userSession);
+            hospitalId = user.hospitalId || 'RS-A';
+        }
 
         const response = await fetch(`${FABRIC_API}/records/${recordId}/history`, {
             method: 'GET',
             headers: {
                 'Content-Type': 'application/json',
+                'X-Dev-Token': 'MEDCHAIN_DEV_2026',
+                'X-Hospital-Id': hospitalId
             }
         });
 
         if (!response.ok) {
             console.warn(`Could not fetch transaction history: ${response.statusText}`);
-            return [];
+            return null;
         }
 
         const result = await response.json();
-        return result.data || [];
+        return result.data || null;
 
     } catch (error) {
         console.error("Failed to fetch transaction history:", error);
-        // Return empty array if history is not available
-        return [];
+        return null;
     }
 };
 

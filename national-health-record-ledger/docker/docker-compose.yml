@@ -19,23 +19,23 @@ services:
       timeout: 5s
       retries: 5
 
-  # ===== ETHEREUM (GANACHE) =====
-  ethereum-node:
-    image: trufflesuite/ganache:latest
-    container_name: medchain-ganache
-    ports:
-      - "8545:8545"
-    command: >
-      --deterministic
-      --networkId 5777
-      --accounts 10
-      --defaultBalanceEther 100
-      --host 0.0.0.0
-    healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8545"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+  # ===== ETHEREUM (GANACHE) - DISABLED (Using Desktop App) =====
+  # ethereum-node:
+  #   image: trufflesuite/ganache:latest
+  #   container_name: medchain-ganache
+  #   ports:
+  #     - "8545:8545"
+  #   command: >
+  #     --deterministic
+  #     --networkId 5777
+  #     --accounts 10
+  #     --defaultBalanceEther 100
+  #     --host 0.0.0.0
+  #   healthcheck:
+  #     test: ["CMD", "wget", "--spider", "-q", "http://localhost:8545"]
+  #     interval: 10s
+  #     timeout: 5s
+  #     retries: 5
 
   # ===== HYPERLEDGER FABRIC ORDERER =====
   orderer.example.com:
@@ -52,6 +52,8 @@ services:
     volumes:
       - ./crypto-config/ordererOrganizations/example.com/orderers/orderer.example.com/msp:/var/hyperledger/orderer/msp
       - ./channel-artifacts/genesis.block:/var/hyperledger/orderer/orderer.genesis.block
+      - ./channel-artifacts:/var/hyperledger/channel-artifacts
+      - orderer_data:/var/hyperledger/production/orderer
     ports:
       - "7050:7050"
     networks:
@@ -72,14 +74,18 @@ services:
       - CORE_PEER_LOCALMSPID=Org1MSP
       - CORE_PEER_TLS_ENABLED=false
       - CORE_VM_ENDPOINT=unix:///host/var/run/docker.sock
-      - CORE_VM_DOCKER_HOSTCONFIG_NETWORKMODE=medchain_medchain-network
+      - CORE_VM_DOCKER_HOSTCONFIG_NETWORKMODE=docker_medchain-network
     volumes:
       - /var/run/docker.sock:/host/var/run/docker.sock
       - ./crypto-config/peerOrganizations/org1.example.com/peers/peer0.org1.example.com/msp:/etc/hyperledger/fabric/msp
+      - ./channel-artifacts:/etc/hyperledger/channel-artifacts
+      - peer0org1_data:/var/hyperledger/production
     ports:
       - "7051:7051"
     networks:
       - medchain-network
+    depends_on:
+      - orderer.example.com
 
   # ===== FABRIC PEER (HOSPITAL B - ORG2) =====
   peer0.org2.example.com:
@@ -96,14 +102,18 @@ services:
       - CORE_PEER_LOCALMSPID=Org2MSP
       - CORE_PEER_TLS_ENABLED=false
       - CORE_VM_ENDPOINT=unix:///host/var/run/docker.sock
-      - CORE_VM_DOCKER_HOSTCONFIG_NETWORKMODE=medchain_medchain-network
+      - CORE_VM_DOCKER_HOSTCONFIG_NETWORKMODE=docker_medchain-network
     volumes:
       - /var/run/docker.sock:/host/var/run/docker.sock
       - ./crypto-config/peerOrganizations/org2.example.com/peers/peer0.org2.example.com/msp:/etc/hyperledger/fabric/msp
+      - ./channel-artifacts:/etc/hyperledger/channel-artifacts
+      - peer0org2_data:/var/hyperledger/production
     ports:
       - "9051:9051"
     networks:
       - medchain-network
+    depends_on:
+      - orderer.example.com
 
   # ===== FABRIC CA (ORG1) =====
   ca.org1.example.com:
@@ -133,6 +143,9 @@ services:
 
 volumes:
   postgres_data:
+  orderer_data:
+  peer0org1_data:
+  peer0org2_data:
 
 networks:
   medchain-network:

@@ -15,15 +15,17 @@ type MedicalContract struct {
 
 // MedicalMetadata represents the data stored on Fabric (NO PII)
 type MedicalMetadata struct {
-	RecordID      string `json:"recordId"`      // Unique UUID
-	PatientUID    string `json:"patientUid"`    // Pseudonymized ID
-	HospitalID    string `json:"hospitalId"`    // Origin Hospital
-	OffChainLoc   string `json:"offChainLoc"`   // URL/Pointer to off-chain DB
-	DataHash      string `json:"dataHash"`      // SHA-256 for integrity check
-	Description   string `json:"description"`   // e.g. "General Checkup"
-	Timestamp     int64  `json:"timestamp"`
-	IsDeleted     bool   `json:"isDeleted"`     // Soft Delete Flag
-	AccessList    []string `json:"accessList"`  // List of HospitalIDs with access
+	RecordID      string   `json:"recordId"`      // Unique UUID
+	PatientUID    string   `json:"patientUid"`    // Pseudonymized ID
+	PatientName   string   `json:"patientName"`   // ADDED: Name of the patient (Demo Purpose)
+	DoctorName    string   `json:"doctorName"`    // ADDED: Name of the doctor
+	HospitalID    string   `json:"hospitalId"`    // Origin Hospital
+	OffChainLoc   string   `json:"offChainLoc"`   // URL/Pointer to off-chain DB
+	DataHash      string   `json:"dataHash"`      // SHA-256 for integrity check
+	Description   string   `json:"description"`   // e.g. "General Checkup"
+	Timestamp     int64    `json:"timestamp"`
+	IsDeleted     bool     `json:"isDeleted"`     // Soft Delete Flag
+	AccessList    []string `json:"accessList"`    // List of HospitalIDs with access
 }
 
 // InitLedger adds a base set of data to the ledger
@@ -33,7 +35,7 @@ func (c *MedicalContract) InitLedger(ctx contractapi.TransactionContextInterface
 }
 
 // CreateMetadata adds a new record metadata
-func (c *MedicalContract) CreateMetadata(ctx contractapi.TransactionContextInterface, recordId string, patientUid string, hospitalId string, location string, dataHash string, desc string) error {
+func (c *MedicalContract) CreateMetadata(ctx contractapi.TransactionContextInterface, recordId string, patientUid string, patientName string, doctorName string, hospitalId string, location string, dataHash string, desc string) error {
 	exists, err := c.MetadataExists(ctx, recordId)
 	if err != nil {
 		return err
@@ -45,6 +47,8 @@ func (c *MedicalContract) CreateMetadata(ctx contractapi.TransactionContextInter
 	metadata := MedicalMetadata{
 		RecordID:    recordId,
 		PatientUID:  patientUid,
+		PatientName: patientName,
+		DoctorName:  doctorName,
 		HospitalID:  hospitalId,
 		OffChainLoc: location,
 		DataHash:    dataHash,
@@ -134,6 +138,49 @@ func (c *MedicalContract) GrantAccess(ctx contractapi.TransactionContextInterfac
 	}
 
 	return ctx.GetStub().PutState(recordId, metadataJSON)
+}
+
+// GetTransactionHistory returns the history of a record
+func (c *MedicalContract) GetTransactionHistory(ctx contractapi.TransactionContextInterface, recordId string) ([]HistoryQueryResult, error) {
+	resultsIterator, err := ctx.GetStub().GetHistoryForKey(recordId)
+	if err != nil {
+		return nil, err
+	}
+	defer resultsIterator.Close()
+
+	var records []HistoryQueryResult
+	for resultsIterator.HasNext() {
+		response, err := resultsIterator.Next()
+		if err != nil {
+			return nil, err
+		}
+
+		var metadata MedicalMetadata
+		if len(response.Value) > 0 {
+			err = json.Unmarshal(response.Value, &metadata)
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		record := HistoryQueryResult{
+			TxId:      response.TxId,
+			Timestamp: time.Unix(response.Timestamp.Seconds, int64(response.Timestamp.Nanos)).String(),
+			Record:    &metadata,
+			IsDelete:  response.IsDelete,
+		}
+		records = append(records, record)
+	}
+
+	return records, nil
+}
+
+// HistoryQueryResult structure used for returning result of history query
+type HistoryQueryResult struct {
+	TxId      string           `json:"txId"`
+	Timestamp string           `json:"timestamp"`
+	Record    *MedicalMetadata `json:"record"`
+	IsDelete  bool             `json:"isDelete"`
 }
 
 func main() {

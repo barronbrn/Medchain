@@ -1,7 +1,7 @@
 {
   "network": "ganache",
-  "contractAddress": "0xe78A0F7E598Cc8b0Bb87894B0F60dD2a88d6a8Ab",
-  "adminAddress": "0x90F8bf6A479f320ead074411a4B0e7944Ea8c9C1",
-  "deployedAt": "2026-02-03T13:48:26.739Z",
+  "contractAddress": "0x7b9B7E41B3DdbE8C2570bB75C0197d50f9eBC595",
+  "adminAddress": "0x963b29f3b6188A014c24341D88CC69140A0ab5c1",
+  "deployedAt": "2026-02-10T05:11:16.559Z",
   "blockNumber": 1
 }

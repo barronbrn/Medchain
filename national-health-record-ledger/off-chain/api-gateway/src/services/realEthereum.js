@@ -49,16 +49,28 @@ async function init() {
         return;
     }
 
-    provider = new ethers.JsonRpcProvider(rpcUrl);
+    try {
+        console.log(`[ETHEREUM] Connecting to ${rpcUrl}...`);
+        provider = new ethers.JsonRpcProvider(rpcUrl);
 
-    if (adminPrivateKey) {
-        adminWallet = new ethers.Wallet(adminPrivateKey, provider);
+        // Force a network check to fail fast if unreachable
+        await provider.getNetwork();
+
+        if (adminPrivateKey) {
+            adminWallet = new ethers.Wallet(adminPrivateKey, provider);
+        }
+
+        contract = new ethers.Contract(contractAddress, CONTRACT_ABI, provider);
+
+        console.log(`[ETHEREUM] ✅ Connected to ${rpcUrl}`);
+        console.log(`[ETHEREUM] Contract: ${contractAddress}`);
+    } catch (error) {
+        console.warn(`[ETHEREUM] ⚠️ Connection failed: ${error.message}`);
+        console.warn('[ETHEREUM] Running in degraded mode (Server-side Ethereum disabled)');
+        provider = null;
+        contract = null;
+        adminWallet = null;
     }
-
-    contract = new ethers.Contract(contractAddress, CONTRACT_ABI, provider);
-
-    console.log(`[ETHEREUM] ✅ Connected to ${rpcUrl}`);
-    console.log(`[ETHEREUM] Contract: ${contractAddress}`);
 }
 
 /**

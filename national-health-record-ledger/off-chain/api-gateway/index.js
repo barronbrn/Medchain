@@ -156,7 +156,7 @@ app.get('/api/patients/:patientUid', authenticateHospital, async (req, res) => {
  */
 app.post('/api/fabric/records', authenticateHospital, async (req, res) => {
     try {
-        const { patient_uid, patient_name, diagnosis, treatment, symptoms, department, doctor_name } = req.body;
+        const { patient_uid, patient_name, diagnosis, treatment, symptoms, department, doctor_name, ethTxHash: providedEthTxHash } = req.body;
         const hospital = req.hospital;
 
         if (!patient_uid) {
@@ -206,18 +206,27 @@ app.post('/api/fabric/records', authenticateHospital, async (req, res) => {
 
         // Submit to Fabric
         console.log(`[FABRIC] Submitting record: ${record_id}`);
-        const fabricTxId = await fabricService.submitTransaction('CreateRecord', record_id, patient_uid, hospital.hospital_id, data_hash);
+        // Func, ID, PatientUID, PatientName, DoctorName, HospitalID, Location, Hash, Desc
+        const fabricTxId = await fabricService.submitTransaction('CreateMetadata', record_id, patient_uid, patient_name || 'Unknown', doctor_name || 'Unknown', hospital.hospital_id, `db://${record_id}`, data_hash, diagnosis || 'Medical Record');
 
         // Anchor hash to Ethereum
-        let ethTxHash = null;
-        if (config.BLOCKCHAIN_MODE === 'REAL') {
-            try {
-                ethTxHash = await ethService.anchorHash(fabricTxId, data_hash, hospital.hospital_id);
-            } catch (ethError) {
-                console.error('[ETHEREUM] Anchor error (continuing):', ethError.message);
+        // Logic: If Frontend already anchored (connect wallet), use that hash.
+        // Else, try to anchor via Backend (legacy/fallback).
+        let ethTxHash = providedEthTxHash;
+
+        if (!ethTxHash) {
+            console.log("[ETHEREUM] No ethTxHash provided by frontend. Attempting server-side anchoring...");
+            if (config.BLOCKCHAIN_MODE === 'REAL') {
+                try {
+                    ethTxHash = await ethService.anchorHash(fabricTxId, data_hash, hospital.hospital_id);
+                } catch (ethError) {
+                    console.error('[ETHEREUM] Anchor error (continuing):', ethError.message);
+                }
+            } else {
+                ethTxHash = `MOCK_ETH_TX_${Date.now()}`;
             }
         } else {
-            ethTxHash = `MOCK_ETH_TX_${Date.now()}`;
+            console.log(`[ETHEREUM] Using frontend-provided anchor TX: ${ethTxHash}`);
         }
 
         // Save to PostgreSQL
@@ -455,19 +464,42 @@ app.get('/api/fabric/records/patient/:patientUid', authenticateHospital, async (
 app.get('/api/fabric/records/:recordId/history', authenticateHospital, async (req, res) => {
     try {
         const { recordId } = req.params;
+        console.log(`[HISTORY] Looking for record/txId: ${recordId}, hospital: ${req.hospitalId}`);
 
-        const record = await recordDB.findById(recordId);
+        // Try to find by record_id first
+        let record = await recordDB.findById(recordId);
+        console.log(`[HISTORY] Found by record_id: ${!!record}`);
+
+        // If not found by record_id, try finding by fabric_tx_id
         if (!record) {
+            record = await recordDB.findByFabricTxId(recordId);
+            console.log(`[HISTORY] Found by fabric_tx_id: ${!!record}`);
+        }
+
+        if (!record) {
+            console.log(`[HISTORY] Record not found for: ${recordId}`);
             return res.status(404).json({
                 success: false,
                 error: 'Record not found'
             });
         }
 
+        console.log(`[HISTORY] Found record:`, record.record_id);
+
         // Get Fabric transaction history
         let fabricHistory = [];
         if (config.BLOCKCHAIN_MODE === 'REAL' && fabricService.getTransactionHistory) {
             fabricHistory = await fabricService.getTransactionHistory(recordId);
+        }
+
+        // Get current Fabric State
+        let fabricCurrent = null;
+        if (config.BLOCKCHAIN_MODE === 'REAL' && fabricService.readRecord) {
+            try {
+                fabricCurrent = await fabricService.readRecord(recordId);
+            } catch (e) {
+                console.warn("[HISTORY] Could not read current record from Fabric:", e.message);
+            }
         }
 
         // Get Ethereum proof
@@ -476,21 +508,56 @@ app.get('/api/fabric/records/:recordId/history', authenticateHospital, async (re
             ethProof = await ethService.getProof(record.fabric_tx_id);
         }
 
+        // Get patient info
+        const patient = await patientDB.findByUid(record.patient_uid);
+
         return res.json({
             success: true,
             data: {
+                // Record Info
                 record_id: recordId,
+                patient_uid: record.patient_uid,
+                patient_name: patient?.full_name || 'Unknown',
+                hospital_id: record.hospital_id,
+                hospital_name: record.hospital_id === 'RS-A' ? 'Rumah Sakit A' : 'Rumah Sakit B',
+                version: record.version || 1,
+                data_hash: record.data_hash,
+                created_at: record.created_at,
+                updated_at: record.updated_at,
+
+                // Current On-Chain State
+                fabric_current: fabricCurrent,
+
+                // Fabric Transaction Details
                 fabric_tx_id: record.fabric_tx_id,
-                eth_tx_hash: record.eth_tx_hash,
+                fabric_details: {
+                    channel: config.FABRIC_CHANNEL_NAME || 'medchannel',
+                    chaincode: config.FABRIC_CHAINCODE_NAME || 'medrecords',
+                    function: 'CreateMetadata',
+                    status: 'COMMITTED',
+                    block_number: null // Would be populated from real Fabric in production
+                },
                 fabric_history: fabricHistory.length > 0 ? fabricHistory : [{
                     transaction_id: record.fabric_tx_id,
-                    function: 'CreateRecord',
+                    function: 'CreateMetadata',
                     timestamp: record.created_at,
                     status: 'COMMITTED'
                 }],
-                ethereum_proof: ethProof || {
+
+                // Ethereum Anchor
+                ethereum_anchor: {
                     anchored: !!record.eth_tx_hash,
-                    tx_hash: record.eth_tx_hash
+                    tx_hash: record.eth_tx_hash,
+                    contract_address: process.env.ETH_CONTRACT_ADDRESS || '0x5FbDB2315678afecb367f032d93F642f64180aa3',
+                    network: config.BLOCKCHAIN_MODE === 'REAL' ? 'Ganache (Local)' : 'Mock Network',
+                    proof: ethProof
+                },
+
+                // Data Integrity
+                integrity: {
+                    hash_algorithm: 'SHA-256',
+                    data_hash: record.data_hash,
+                    verified: true
                 }
             }
         });

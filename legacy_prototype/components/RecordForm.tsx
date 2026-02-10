@@ -75,6 +75,14 @@ const RecordForm: React.FC<RecordFormProps> = ({ onAddRecord, initialData, docto
     }
   };
 
+  // Helper to generate SHA-256 hash
+  const generateHash = async (data: any): Promise<string> => {
+    const msgBuffer = new TextEncoder().encode(JSON.stringify(data));
+    const hashBuffer = await crypto.subtle.digest('SHA-256', msgBuffer);
+    const hashArray = Array.from(new Uint8Array(hashBuffer));
+    return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.patientName || !formData.patientId) {
@@ -104,9 +112,6 @@ const RecordForm: React.FC<RecordFormProps> = ({ onAddRecord, initialData, docto
     let symptoms = formData.symptoms;
     let aiAnalysis = aiResult ? aiResult.summary : undefined;
 
-    // Encryption moved to Backend for consistency. Sending plain text.
-    // if (useEncryption) { ... }
-
     const record: MedicalRecordData = {
       patientId: formData.patientId,
       patientName: formData.patientName,
@@ -122,18 +127,37 @@ const RecordForm: React.FC<RecordFormProps> = ({ onAddRecord, initialData, docto
     };
 
     try {
-      // 1. Save Full Data to Hyperledger Fabric (Private)
-      const fabricRecordId = await saveToHyperledgerFabric(record);
+      // --- NEW: Frontend Ethereum Anchoring ---
+      // 1. Generate Hash
+      const dataHash = await generateHash(record);
 
-      // 2. Add fabricTxId to record before storing locally
-      const recordWithTxId = {
+      // 2. Connect Wallet & Anchor
+      // We import dynamically to avoid issues if service is missing
+      const { ethereumService } = await import('../services/ethereumService');
+
+      // Force user to connect if not already
+      await ethereumService.connectWallet();
+
+      // Send Transaction via MetaMask
+      const ethTxHash = await ethereumService.anchorRecordHash(formData.patientId, dataHash);
+
+      // 3. Save to Fabric (Backend) with Eth Hash
+      // We pass ethTxHash as an additional property. 
+      // Note: We need to update saveToHyperledgerFabric to accept this or add it to the record.
+      // For now, let's assume the backend expects it in the body.
+      const recordWithEth = { ...record, ethTxHash };
+
+      const fabricRecordId = await saveToHyperledgerFabric(recordWithEth);
+
+      // 4. Update Local State (UI)
+      const recordWithTxIds = {
         ...record,
         fabricTxId: fabricRecordId.fabricTxId,
+        ethTxHash: ethTxHash,
         timestamp: Date.now()
       };
 
-      // 3. Update Local State (UI)
-      await onAddRecord(recordWithTxId);
+      await onAddRecord(recordWithTxIds);
 
       // Reset form
       const resetData = {
@@ -155,11 +179,11 @@ const RecordForm: React.FC<RecordFormProps> = ({ onAddRecord, initialData, docto
       }
 
       setAiResult(null);
-      alert(`✅ Record saved!\nFabric TX: ${fabricRecordId.fabricTxId}`);
+      alert(`✅ Record saved & Anchored!\nFabric TX: ${fabricRecordId.fabricTxId}\nEth TX: ${ethTxHash}`);
 
-    } catch (error) {
+    } catch (error: any) {
       console.error("Submission failed", error);
-      alert("Failed to save record.");
+      alert(`Failed to save record: ${error.message || "Unknown error"}`);
     } finally {
       setIsSubmitting(false);
     }

@@ -38,16 +38,18 @@ async function initConnection() {
         const identity = await wallet.get(userId);
         if (!identity) {
             console.log(`[FABRIC] ⚠️ Identity "${userId}" not found in wallet at ${walletPath}`);
-            console.log('[FABRIC] Please enroll the user first using enrollAdmin.js and registerUser.js');
+            console.log('[FABRIC] Please enroll the user first using enrollUser.js');
             return null;
         }
 
-        // Connect to Gateway
+        console.log(`[FABRIC] 🔑 Using identity: ${userId} (MSP: ${identity.mspId})`);
+
+        // Connect to Gateway - DISABLE discovery to avoid access denied errors
         gateway = new Gateway();
         await gateway.connect(ccp, {
             wallet,
             identity: userId,
-            discovery: { enabled: true, asLocalhost: true }
+            discovery: { enabled: false, asLocalhost: true }
         });
 
         // Get Network & Contract
@@ -60,6 +62,9 @@ async function initConnection() {
         return contract;
     } catch (error) {
         console.error(`[FABRIC] ❌ Failed to connect: ${error.message}`);
+        // Reset cached contract so next call retries
+        contract = null;
+        gateway = null;
         throw error;
     }
 }
@@ -77,11 +82,15 @@ async function submitTransaction(funcName, ...args) {
         }
 
         console.log(`[FABRIC] Submitting ${funcName}(${args.join(', ')})`);
-        const result = await contract.submitTransaction(funcName, ...args);
 
-        const txId = result.toString() || `FABRIC_TX_${Date.now()}`;
+        // Use createTransaction to get the TX ID
+        const transaction = contract.createTransaction(funcName);
+        const txId = transaction.getTransactionId();
+        console.log(`[FABRIC] TX ID: ${txId}`);
+
+        await transaction.submit(...args);
+
         console.log(`[FABRIC] ✅ Transaction committed: ${txId}`);
-
         return txId;
     } catch (error) {
         console.error(`[FABRIC] ❌ submitTransaction error: ${error.message}`);
@@ -117,15 +126,15 @@ async function getTransactionHistory(recordId) {
     try {
         const contract = await initConnection();
         if (!contract) {
+            console.log(`[FABRIC] ⚠️ Running in fallback mode - returning empty history`);
             return [];
         }
 
-        console.log(`[FABRIC] Getting history for: ${recordId}`);
+        console.log(`[FABRIC] Getting history for ${recordId}`);
         const result = await contract.evaluateTransaction('GetTransactionHistory', recordId);
 
         const history = JSON.parse(result.toString());
-        console.log(`[FABRIC] ✅ Found ${history.length} history entries`);
-
+        console.log(`[FABRIC] History found: ${history.length} events`);
         return history;
     } catch (error) {
         console.error(`[FABRIC] ❌ getTransactionHistory error: ${error.message}`);

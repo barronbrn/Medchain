@@ -94,7 +94,7 @@ const App: React.FC = () => {
             timestamp: rec.timestamp || Date.now()
           },
           previousHash: "MOCK_HASH",
-          hash: rec.fabricTxId || "MOCK_HASH",
+          hash: rec.fabric_tx_id || rec.fabricTxId || "MOCK_HASH",
           nonce: 0
         }));
 

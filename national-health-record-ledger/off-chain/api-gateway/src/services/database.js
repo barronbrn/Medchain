@@ -249,6 +249,14 @@ const recordDB = {
         return result.rows;
     },
 
+    async findByFabricTxId(fabric_tx_id) {
+        const result = await pool.query(
+            'SELECT * FROM medical_records WHERE fabric_tx_id = $1 AND is_deleted = false LIMIT 1',
+            [fabric_tx_id]
+        );
+        return result.rows[0];
+    },
+
     async update(record_id, updates) {
         const keys = Object.keys(updates);
         const values = Object.values(updates);
